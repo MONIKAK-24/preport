@@ -1,12 +1,18 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import OpenAI from "openai";
 
 dotenv.config();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// ✅ OpenAI client
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});
 
 // Root route
 app.get("/", (req, res) => {
@@ -21,23 +27,62 @@ app.get("/api/test", (req, res) => {
   });
 });
 
-// Mock generate-plan route
-app.post("/generate-plan", (req, res) => {
-  const { subjects, dailyHours, examDate } = req.body;
+// ✅ AI generate-plan route (same endpoint)
+app.post("/generate-plan", async (req, res) => {
+  try {
+    const { subjects, dailyHours, examDate } = req.body;
 
-  if (!subjects || !dailyHours || !examDate) {
-    return res.status(400).json({ error: "Missing input data" });
+    if (!subjects || !dailyHours || !examDate) {
+      return res.status(400).json({ error: "Missing input data" });
+    }
+
+    const prompt = `
+You are a study planner assistant.
+Create a day-wise study plan in JSON only.
+
+Input:
+Subjects: ${subjects.join(", ")}
+Daily hours: ${dailyHours}
+Exam date: ${examDate}
+
+Output format (JSON only):
+{
+  "plan": [
+    {
+      "day": "Day 1",
+      "subject": "DBMS",
+      "hours": 2,
+      "tasks": ["...","..."]
+    }
+  ]
+}
+Rules:
+- Keep tasks practical
+- Distribute subjects evenly
+- No extra text outside JSON
+`;
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: prompt }],
+    });
+
+    const text = response.choices[0].message.content;
+
+    // ✅ Try parsing JSON output
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // fallback if AI adds extra text
+      return res.status(200).json({ raw: text });
+    }
+
+    return res.json(parsed);
+  } catch (error) {
+    console.log(error);
+    return res.status(500).json({ error: "AI error" });
   }
-
-  // Create a simple mocked plan
-  const plan = subjects.map((sub, i) => ({
-    day: `Day ${i + 1}`,
-    subject: sub,
-    hours: Math.min(dailyHours, 3), // limit per subject
-    tasks: [`Study chapter 1 of ${sub}`, `Practice 5 questions of ${sub}`],
-  }));
-
-  res.json({ plan });
 });
 
 // Start server

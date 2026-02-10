@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Brain, Calendar, Clock, ArrowRight, ChevronLeft, X } from 'lucide-react';
+import { Brain, Clock, ArrowRight, ChevronLeft, X } from 'lucide-react';
 import type { Page, StudyPlanData } from '../App';
 
 interface SetupPageProps {
@@ -29,29 +29,78 @@ export function SetupPage({ onNavigate, onSubmit }: SetupPageProps) {
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [dailyHours, setDailyHours] = useState(4);
 
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
   const toggleSubject = (subject: string) => {
-    setSelectedSubjects(prev =>
+    setSelectedSubjects((prev) =>
       prev.includes(subject)
-        ? prev.filter(s => s !== subject)
+        ? prev.filter((s) => s !== subject)
         : [...prev, subject]
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
 
     if (!examName || !examDate || selectedSubjects.length === 0) return;
 
-    // No backend call — just pass data to parent
-    onSubmit({
-      examName,
-      examDate,
-      subjects: selectedSubjects,
-      dailyHours,
-      plan: `Mock plan: Study ${selectedSubjects.join(', ')} for ${dailyHours}h daily until ${examDate}`
-    });
+    setLoading(true);
 
-    onNavigate('plan');
+    try {
+      // 🔥 BACKEND AI CALL
+      const res = await fetch('http://localhost:5000/generate-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjects: selectedSubjects,
+          dailyHours,
+          examDate,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error('Backend error');
+      }
+
+      const data = await res.json();
+
+      // ✅ SAVE TO localStorage (IMPORTANT)
+      const savedPlan: StudyPlanData = {
+        examName,
+        examDate,
+        subjects: selectedSubjects,
+        dailyHours,
+        plan: data.plan ?? data.raw,
+      };
+
+      localStorage.setItem('preport_plan', JSON.stringify(savedPlan));
+
+      // ✅ SEND TO APP STATE
+      onSubmit(savedPlan);
+
+      // ✅ NAVIGATE TO PLAN PAGE
+      onNavigate('plan');
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('AI plan generate aagala. Backend ON irukka nu check pannunga.');
+
+      // Fallback (still allow user to continue)
+      const fallbackPlan: StudyPlanData = {
+        examName,
+        examDate,
+        subjects: selectedSubjects,
+        dailyHours,
+        plan: `Fallback plan: Study ${selectedSubjects.join(', ')} for ${dailyHours}h daily until ${examDate}`,
+      };
+
+      localStorage.setItem('preport_plan', JSON.stringify(fallbackPlan));
+      onSubmit(fallbackPlan);
+      onNavigate('plan');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const isValid = examName && examDate && selectedSubjects.length > 0;
@@ -60,7 +109,10 @@ export function SetupPage({ onNavigate, onSubmit }: SetupPageProps) {
     <div className="min-h-screen bg-gradient-to-br from-purple-50 via-blue-50 to-indigo-50">
       {/* Navbar */}
       <nav className="bg-white/70 border-b border-purple-100 p-4 flex items-center gap-3">
-        <button onClick={() => onNavigate('landing')}>
+        <button
+          onClick={() => onNavigate('landing')}
+          className="p-1 rounded-lg hover:bg-purple-50"
+        >
           <ChevronLeft className="text-purple-600" />
         </button>
         <Brain className="text-purple-600" />
@@ -76,6 +128,13 @@ export function SetupPage({ onNavigate, onSubmit }: SetupPageProps) {
           <h1 className="text-3xl font-bold text-center text-purple-600">
             Create Study Plan
           </h1>
+
+          {/* Error message */}
+          {errorMsg && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl">
+              {errorMsg}
+            </div>
+          )}
 
           {/* Exam Name */}
           <input
@@ -132,19 +191,25 @@ export function SetupPage({ onNavigate, onSubmit }: SetupPageProps) {
             />
           </div>
 
-          {/* Submit Button */}
+          {/* Submit */}
           <button
             type="submit"
-            disabled={!isValid}
+            disabled={!isValid || loading}
             className={`w-full py-4 rounded-2xl font-semibold flex items-center justify-center gap-2 text-white ${
-              isValid
+              isValid && !loading
                 ? 'bg-gradient-to-r from-purple-500 to-blue-500 hover:shadow-xl'
                 : 'bg-gray-300 cursor-not-allowed'
             }`}
           >
-            Generate Study Plan
+            {loading ? 'Generating…' : 'Generate Study Plan'}
             <ArrowRight className="w-5 h-5" />
           </button>
+
+          <p className="text-center text-sm text-gray-500">
+            {loading
+              ? 'AI is creating your plan…'
+              : 'Select subjects and exam date to generate your plan'}
+          </p>
         </form>
       </div>
     </div>
